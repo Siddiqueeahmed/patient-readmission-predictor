@@ -14,6 +14,7 @@ services:
       - ./mlruns:/app/mlruns  # persist MLflow run history across container restarts
     environment:
       - PYTHONUNBUFFERED=1
+      - API_KEY=${API_KEY:-}  # set API_KEY in your shell or .env file before running
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]

@@ -2,14 +2,24 @@
 FastAPI inference service for 30-day readmission risk prediction.
 
 Endpoints:
-  GET  /health   — model version, status
+  GET  /health   — model version, status (no auth required)
   POST /predict  — risk probability + risk band + top-3 SHAP features
+
+Authentication:
+  All /predict requests must include an API key header:
+    X-API-Key: <key>
+
+  Set the key via environment variable API_KEY (required at startup).
+  If API_KEY is not set the service starts in open mode with a warning
+  — acceptable for local development, not for any shared deployment.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import os
+import secrets
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,10 +28,36 @@ from typing import Any, Optional
 import joblib
 import numpy as np
 import shap
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Security, status
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 
 import polars as pl
+
+# ── API key auth ──────────────────────────────────────────────────────────────
+
+_API_KEY_HEADER = APIKeyHeader(name="X-API-Key", auto_error=False)
+_API_KEY: str | None = os.environ.get("API_KEY")
+
+if _API_KEY is None:
+    import warnings
+    warnings.warn(
+        "API_KEY environment variable is not set. "
+        "The /predict endpoint is open to anyone. "
+        "Set API_KEY=<secret> before deploying.",
+        stacklevel=1,
+    )
+
+
+def _require_api_key(key: str | None = Security(_API_KEY_HEADER)) -> None:
+    """Dependency that enforces API key auth when API_KEY env var is set."""
+    if _API_KEY is None:
+        return  # open mode — dev only
+    if key is None or not secrets.compare_digest(key, _API_KEY):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing API key. Include X-API-Key header.",
+        )
 
 # ── Pydantic schemas ──────────────────────────────────────────────────────────
 
@@ -201,7 +237,10 @@ def health() -> HealthResponse:
 
 
 @app.post("/predict", response_model=PredictionResponse)
-async def predict(patient: PatientFeatures) -> PredictionResponse:
+async def predict(
+    patient: PatientFeatures,
+    _: None = Depends(_require_api_key),
+) -> PredictionResponse:
     try:
         X = _preprocess_patient(patient)
     except Exception as exc:
