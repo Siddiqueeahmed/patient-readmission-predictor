@@ -143,6 +143,7 @@ def run_training(config: dict[str, Any]) -> dict[str, Any]:
             scale_pos_weight=scale_pos_weight,
             random_state=rs,
             eval_metric="logloss",
+            early_stopping_rounds=30,  # XGBoost 2+ requires this in the constructor
             use_label_encoder=False,
             verbosity=0,
         )
@@ -150,7 +151,6 @@ def run_training(config: dict[str, Any]) -> dict[str, Any]:
             X_train_t,
             y_train,
             eval_set=[(X_cal_t, y_cal)],
-            early_stopping_rounds=30,
             verbose=False,
         )
 
