@@ -120,7 +120,10 @@ def _plot_pr(precision_arr, recall_arr, auc_val: float, out_dir: Path) -> None:
 
 
 def _plot_calibration(y_test, y_prob, out_dir: Path) -> None:
-    prob_true, prob_pred = calibration_curve(y_test, y_prob, n_bins=10, strategy="uniform")
+    # quantile strategy: equal-population bins, giving honest calibration
+    # estimates across the probability range. uniform binning leaves the
+    # high-probability bins sparse at a 12% positive rate.
+    prob_true, prob_pred = calibration_curve(y_test, y_prob, n_bins=10, strategy="quantile")
     fig, ax = plt.subplots(figsize=(6, 5))
     ax.plot(prob_pred, prob_true, "s-", label="Model")
     ax.plot([0, 1], [0, 1], "k--", label="Perfect calibration")
