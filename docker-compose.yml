@@ -8,10 +8,10 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      # Mount trained models and reports so the API can find them
       - ./models:/app/models:ro
       - ./reports:/app/reports:ro
       - ./data/processed:/app/data/processed:ro
+      - ./mlruns:/app/mlruns  # persist MLflow run history across container restarts
     environment:
       - PYTHONUNBUFFERED=1
     restart: unless-stopped
@@ -32,6 +32,7 @@ services:
       - ./models:/app/models:ro
       - ./reports:/app/reports:ro
       - ./data/processed:/app/data/processed:ro
+      - ./mlruns:/app/mlruns
     environment:
       - PYTHONUNBUFFERED=1
     depends_on:
