@@ -55,27 +55,30 @@ def load_mimic(mimic_path: str | Path) -> pl.DataFrame:
 
     # --- Diagnosis aggregations ---
     # Each ICD code prefix signals a comorbidity; num_diagnoses = total distinct ICD codes
+    # ICD-9/10 code sets are defined at module level and interpolated here so the SQL
+    # and the constants always stay in sync.
+    dm9  = ",".join(f"'{c}'" for c in _DIABETES_CODES_9)
+    dm10 = ",".join(f"'{c}'" for c in _DIABETES_CODES_10)
+    hf9  = ",".join(f"'{c}'" for c in _HEART_FAILURE_CODES_9)
+    hf10 = ",".join(f"'{c}'" for c in _HEART_FAILURE_CODES_10)
+    cp9  = ",".join(f"'{c}'" for c in _COPD_CODES_9)
+    cp10 = ",".join(f"'{c}'" for c in _COPD_CODES_10)
+
     con.execute(
-        """
+        f"""
         CREATE VIEW dx_agg AS
         SELECT
             hadm_id,
             COUNT(DISTINCT icd_code)                                   AS num_diagnoses,
-            SUM(CASE WHEN icd_version = 9
-                     AND LEFT(icd_code, 3) IN ('250')             THEN 1 ELSE 0 END
-               + CASE WHEN icd_version = 10
-                     AND LEFT(icd_code, 3) IN ('E10','E11','E12','E13','E14') THEN 1 ELSE 0 END
-            ) > 0                                                      AS has_diabetes,
-            SUM(CASE WHEN icd_version = 9
-                     AND LEFT(icd_code, 3) = '428'                THEN 1 ELSE 0 END
-               + CASE WHEN icd_version = 10
-                     AND LEFT(icd_code, 3) = 'I50'               THEN 1 ELSE 0 END
-            ) > 0                                                      AS has_heart_failure,
-            SUM(CASE WHEN icd_version = 9
-                     AND LEFT(icd_code, 3) IN ('491','492','496') THEN 1 ELSE 0 END
-               + CASE WHEN icd_version = 10
-                     AND LEFT(icd_code, 3) = 'J44'               THEN 1 ELSE 0 END
-            ) > 0                                                      AS has_copd
+            SUM(CASE WHEN icd_version = 9  AND LEFT(icd_code, 3) IN ({dm9})  THEN 1
+                     WHEN icd_version = 10 AND LEFT(icd_code, 3) IN ({dm10}) THEN 1
+                     ELSE 0 END) > 0                                   AS has_diabetes,
+            SUM(CASE WHEN icd_version = 9  AND LEFT(icd_code, 3) IN ({hf9})  THEN 1
+                     WHEN icd_version = 10 AND LEFT(icd_code, 3) IN ({hf10}) THEN 1
+                     ELSE 0 END) > 0                                   AS has_heart_failure,
+            SUM(CASE WHEN icd_version = 9  AND LEFT(icd_code, 3) IN ({cp9})  THEN 1
+                     WHEN icd_version = 10 AND LEFT(icd_code, 3) IN ({cp10}) THEN 1
+                     ELSE 0 END) > 0                                   AS has_copd
         FROM diagnoses
         GROUP BY hadm_id
         """
@@ -109,7 +112,9 @@ def load_mimic(mimic_path: str | Path) -> pl.DataFrame:
     )
 
     # --- Prior admissions per patient ---
-    # For each admission, count admissions BEFORE this one (no future leakage)
+    # For each admission, count admissions BEFORE this one (no future leakage).
+    # The extra guard `a2.dischtime <= a1.admittime` prevents overlapping stays
+    # (MIMIC transfer legs) from producing negative day gaps.
     con.execute(
         """
         CREATE VIEW prior_adm AS
@@ -121,6 +126,7 @@ def load_mimic(mimic_path: str | Path) -> pl.DataFrame:
         LEFT JOIN admissions a2
             ON a1.subject_id = a2.subject_id
             AND a2.admittime < a1.admittime
+            AND a2.dischtime <= a1.admittime
         GROUP BY a1.hadm_id
         """
     )
