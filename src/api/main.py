@@ -8,7 +8,9 @@ Endpoints:
 
 from __future__ import annotations
 
+import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional
@@ -83,6 +85,8 @@ class _ModelState:
     feature_names: list[str] = []
     explainer: Any = None
     metadata: dict[str, Any] = {}
+    # Thread pool for CPU-bound SHAP work so it doesn't block the event loop
+    _executor: ThreadPoolExecutor = ThreadPoolExecutor(max_workers=4)
 
 
 _state = _ModelState()
@@ -93,14 +97,15 @@ _PATHS = {
     "xgb_base": "models/xgb_base.joblib",
     "feature_names": "models/feature_names.joblib",
     "metadata": "models/metadata.json",
-    "x_test": "data/processed/X_test.npy",
+    "x_test": "data/processed/X_test.npy",  # used by tests; not loaded at startup
 }
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # ── Startup ──
-    for key, path in _PATHS.items():
+    required_at_startup = {k: v for k, v in _PATHS.items() if k != "x_test"}
+    for key, path in required_at_startup.items():
         if not Path(path).exists():
             raise RuntimeError(
                 f"Required artifact not found: {path}\n"
@@ -115,12 +120,11 @@ async def lifespan(app: FastAPI):
     with open(_PATHS["metadata"]) as f:
         _state.metadata = json.load(f)
 
-    # Build SHAP explainer with background from test set
-    X_test = np.load(_PATHS["x_test"])
-    n_bg = min(200, X_test.shape[0])
-    rng = np.random.default_rng(42)
-    bg = X_test[rng.integers(0, X_test.shape[0], size=n_bg)]
-    _state.explainer = shap.TreeExplainer(_state.xgb_base, data=bg)
+    # Path-dependent TreeExplainer (no background data) respects feature
+    # correlations in the tree structure. Interventional mode (data=bg)
+    # assumes feature independence which is violated by engineered features
+    # like age_x_prior_admissions and comorbidity_count.
+    _state.explainer = shap.TreeExplainer(_state.xgb_base)
 
     yield
     # ── Shutdown — nothing to clean up ──
@@ -197,20 +201,22 @@ def health() -> HealthResponse:
 
 
 @app.post("/predict", response_model=PredictionResponse)
-def predict(patient: PatientFeatures) -> PredictionResponse:
+async def predict(patient: PatientFeatures) -> PredictionResponse:
     try:
         X = _preprocess_patient(patient)
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Preprocessing error: {exc}") from exc
 
-    # Calibrated probability
+    # Calibrated probability (fast — sklearn inference is not GIL-heavy)
     prob = float(_state.model.predict_proba(X)[0, 1])
 
-    # SHAP attribution from base XGBoost
-    sv = _state.explainer.shap_values(X)
-    if isinstance(sv, list):
-        sv = sv[1]
-    sv = np.array(sv).flatten()
+    # SHAP attribution — CPU-bound; run in thread pool so the event loop
+    # remains free to handle other requests while this computes.
+    loop = asyncio.get_event_loop()
+    sv_raw = await loop.run_in_executor(_state._executor, _state.explainer.shap_values, X)
+    if isinstance(sv_raw, list):
+        sv_raw = sv_raw[1]
+    sv = np.array(sv_raw).flatten()
 
     # Top-3 features by absolute SHAP value
     top3_idx = np.argsort(np.abs(sv))[-3:][::-1]

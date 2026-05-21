@@ -62,17 +62,13 @@ def load_artifacts():
 
 
 @st.cache_resource
-def load_explainer(_xgb_base, _x_test_path):
+def load_explainer(_xgb_base):
     if _xgb_base is None:
         return None
-    x_test_path = Path(_x_test_path)
-    if not x_test_path.exists():
-        return None
-    X_test = np.load(x_test_path)
-    n_bg = min(200, X_test.shape[0])
-    rng = np.random.default_rng(42)
-    bg = X_test[rng.integers(0, X_test.shape[0], size=n_bg)]
-    return shap.TreeExplainer(_xgb_base, data=bg)
+    # Path-dependent mode: no background data, respects feature correlations.
+    # Each Streamlit session gets this shared (read-only) explainer; SHAP
+    # values are computed per-call so there is no shared mutable state.
+    return shap.TreeExplainer(_xgb_base)
 
 
 def load_metrics() -> Optional[dict]:
@@ -127,7 +123,7 @@ def _waterfall_fig(base_val, sv, feature_names, X_row, pred_prob, top_n=10):
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 preprocessor, model, xgb_base, feature_names, metadata = load_artifacts()
-explainer = load_explainer(xgb_base, "data/processed/X_test.npy")
+explainer = load_explainer(xgb_base)
 
 st.title("🏥 30-Day Hospital Readmission Risk Predictor")
 

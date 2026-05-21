@@ -27,13 +27,10 @@ def run_explain(config: dict[str, Any], n_samples: int = 5) -> None:
     feature_names: list[str] = joblib.load(paths["feature_names"])
     X_test = np.load(paths["x_test"])
 
-    # Use a background sample for faster SHAP computation
-    n_bg = min(200, X_test.shape[0])
+    # Path-dependent TreeExplainer: uses the tree structure to handle correlated
+    # features correctly without needing a background dataset.
     rng = np.random.default_rng(42)
-    bg_idx = rng.integers(0, X_test.shape[0], size=n_bg)
-    background = X_test[bg_idx]
-
-    explainer = shap.TreeExplainer(xgb_base, data=background)
+    explainer = shap.TreeExplainer(xgb_base)
 
     # Compute on a subset for speed (full test set can be slow with many features)
     n_explain = min(500, X_test.shape[0])
