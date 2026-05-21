@@ -136,49 +136,57 @@ if model is None:
 
 tab1, tab2 = st.tabs(["Patient Prediction", "Model Performance"])
 
+# ── Sidebar is global (outside any tab context so it's always visible) ────────
+with st.sidebar:
+    st.header("Patient Features")
+
+    age = st.slider("Age", 18, 90, 65)
+    gender = st.selectbox("Gender", ["M", "F"])
+    admission_type = st.selectbox(
+        "Admission Type", ["EMERGENCY", "ELECTIVE", "URGENT", "OBSERVATION"]
+    )
+    admission_location = st.selectbox(
+        "Admission Location",
+        ["EMERGENCY ROOM", "PHYSICIAN REFERRAL", "TRANSFER FROM HOSPITAL", "WALK-IN/SELF REFERRAL"],
+    )
+    insurance = st.selectbox(
+        "Insurance", ["Medicare", "Medicaid", "Private", "Self-Pay", "Other"]
+    )
+    discharge_location = st.selectbox(
+        "Discharge Location",
+        ["HOME", "SNF", "HOME HEALTH CARE", "REHABILITATION", "LONG TERM CARE", "HOSPICE"],
+    )
+    st.markdown("---")
+    prior_admissions_count = st.slider("Prior Admissions (lifetime)", 0, 20, 2)
+
+    # Use a checkbox so there's no ambiguity: 0 days is a valid value for
+    # patients discharged and re-admitted the same day.
+    first_admission = st.checkbox("First-ever admission (no prior)", value=(prior_admissions_count == 0))
+    if first_admission:
+        days_since_last_admission = None
+    else:
+        days_since_last_admission = float(
+            st.number_input("Days since last admission", min_value=0.0, value=30.0, step=1.0)
+        )
+
+    length_of_stay_days = st.slider("Length of Stay (days)", 1, 60, 5)
+    st.markdown("---")
+    num_diagnoses = st.slider("Number of Diagnoses", 1, 30, 6)
+    num_procedures = st.slider("Number of Procedures", 0, 30, 2)
+    num_lab_events = st.slider("Number of Lab Events", 5, 100, 30)
+    abnormal_lab_ratio = st.slider("Abnormal Lab Ratio", 0.0, 1.0, 0.20, step=0.01)
+    num_medications = st.slider("Number of Medications", 1, 30, 8)
+    st.markdown("---")
+    has_diabetes = int(st.checkbox("Has Diabetes"))
+    has_heart_failure = int(st.checkbox("Has Heart Failure"))
+    has_copd = int(st.checkbox("Has COPD"))
+
+    run_btn = st.button("Predict Risk", type="primary", use_container_width=True)
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # TAB 1 — Patient Prediction
 # ═══════════════════════════════════════════════════════════════════════════════
 with tab1:
-    with st.sidebar:
-        st.header("Patient Features")
-
-        age = st.slider("Age", 18, 90, 65)
-        gender = st.selectbox("Gender", ["M", "F"])
-        admission_type = st.selectbox(
-            "Admission Type", ["EMERGENCY", "ELECTIVE", "URGENT", "OBSERVATION"]
-        )
-        admission_location = st.selectbox(
-            "Admission Location",
-            ["EMERGENCY ROOM", "PHYSICIAN REFERRAL", "TRANSFER FROM HOSPITAL", "WALK-IN/SELF REFERRAL"],
-        )
-        insurance = st.selectbox(
-            "Insurance", ["Medicare", "Medicaid", "Private", "Self-Pay", "Other"]
-        )
-        discharge_location = st.selectbox(
-            "Discharge Location",
-            ["HOME", "SNF", "HOME HEALTH CARE", "REHABILITATION", "LONG TERM CARE", "HOSPICE"],
-        )
-        st.markdown("---")
-        prior_admissions_count = st.slider("Prior Admissions (lifetime)", 0, 20, 2)
-        days_since_last = st.number_input(
-            "Days since last admission (blank = first admission)", min_value=0.0, value=0.0, step=1.0
-        )
-        days_since_last_admission = None if days_since_last == 0.0 else days_since_last
-        length_of_stay_days = st.slider("Length of Stay (days)", 1, 60, 5)
-        st.markdown("---")
-        num_diagnoses = st.slider("Number of Diagnoses", 1, 30, 6)
-        num_procedures = st.slider("Number of Procedures", 0, 30, 2)
-        num_lab_events = st.slider("Number of Lab Events", 5, 100, 30)
-        abnormal_lab_ratio = st.slider("Abnormal Lab Ratio", 0.0, 1.0, 0.20, step=0.01)
-        num_medications = st.slider("Number of Medications", 1, 30, 8)
-        st.markdown("---")
-        has_diabetes = int(st.checkbox("Has Diabetes"))
-        has_heart_failure = int(st.checkbox("Has Heart Failure"))
-        has_copd = int(st.checkbox("Has COPD"))
-
-        run_btn = st.button("Predict Risk", type="primary", use_container_width=True)
-
     patient_dict = {
         "subject_id": 0,
         "hadm_id": 0,
