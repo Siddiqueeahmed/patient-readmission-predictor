@@ -26,7 +26,7 @@ model:
     solver: lbfgs
 
 mlflow:
-  tracking_uri: ./mlruns
+  tracking_uri: sqlite:///mlruns/mlflow.db  # SQLite avoids deprecated file-store FutureWarning
   experiment_name: readmission-risk
 
 paths:

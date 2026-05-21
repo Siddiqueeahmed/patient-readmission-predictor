@@ -6,7 +6,7 @@ data/processed/
 models/*.joblib
 models/*.json
 
-# MLflow runs
+# MLflow runs and SQLite tracking DB
 mlruns/
 
 # Reports (regenerate via pipeline)
