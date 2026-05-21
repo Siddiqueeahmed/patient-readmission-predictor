@@ -107,11 +107,19 @@ def explain() -> None:
 def all() -> None:
     """Run the full pipeline: ingest → features → train → evaluate → explain."""
     _banner("ALL STAGES")
-    ingest()
-    features()
-    train()
-    evaluate()
-    explain()
+    stages = [
+        ("ingest", ingest),
+        ("features", features),
+        ("train", train),
+        ("evaluate", evaluate),
+        ("explain", explain),
+    ]
+    for name, fn in stages:
+        try:
+            fn()
+        except Exception as exc:
+            typer.echo(f"\n  ERROR in stage '{name}': {exc}", err=True)
+            raise typer.Exit(code=1)
     typer.echo("\n  Pipeline complete.")
 
 
