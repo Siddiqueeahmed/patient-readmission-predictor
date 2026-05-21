@@ -1,0 +1,50 @@
+data:
+  source: synthetic  # switch to "mimic" and set mimic.path to use real data
+  synthetic:
+    n_records: 20000
+    random_state: 42
+  mimic:
+    # Point this to the directory containing MIMIC-IV CSV files:
+    # admissions.csv, patients.csv, diagnoses_icd.csv, labevents.csv, prescriptions.csv
+    path: data/raw/mimic-iv/
+
+model:
+  random_state: 42
+  test_size: 0.2        # 20% held-out test set
+  cal_size: 0.25        # 25% of train_dev for calibration (= 20% overall)
+  xgboost:
+    n_estimators: 300
+    max_depth: 6
+    learning_rate: 0.05
+    subsample: 0.8
+    colsample_bytree: 0.8
+    min_child_weight: 5
+    gamma: 0.1
+  logistic_regression:
+    max_iter: 1000
+    C: 1.0
+    solver: lbfgs
+
+mlflow:
+  tracking_uri: ./mlruns
+  experiment_name: readmission-risk
+
+paths:
+  raw_data: data/processed/raw.parquet
+  features: data/processed/features.parquet
+  x_test: data/processed/X_test.npy
+  y_test: data/processed/y_test.npy
+  preprocessor: models/preprocessor.joblib
+  best_model: models/best_model.joblib
+  xgb_base: models/xgb_base.joblib
+  feature_names: models/feature_names.joblib
+  model_metadata: models/metadata.json
+  metrics: reports/metrics.json
+  reports_dir: reports/
+
+api:
+  host: 0.0.0.0
+  port: 8000
+
+dashboard:
+  port: 8501
