@@ -5,8 +5,11 @@ Strategy:
   1. Stratified split: 60% train | 20% calibration | 20% test
   2. Fit ColumnTransformer preprocessor on TRAIN only (no leakage into cal/test)
   3. Handle class imbalance via scale_pos_weight (XGBoost native, not SMOTE)
-  4. Calibrate probabilities with CalibratedClassifierCV(cv='prefit', method='isotonic')
-  5. Log everything to MLflow; persist best model + preprocessor + metadata
+  4. XGBoost: isotonic calibration via _IsotonicCalibrated on held-out cal set
+     with early stopping (30 rounds, monitored on cal logloss).
+     LR: CalibratedClassifierCV(cv=5) on train set.
+  5. Model selection by PR-AUC (more informative than ROC-AUC at 12% positive rate)
+  6. Log everything to MLflow; persist best model + preprocessor + metadata
 """
 
 from __future__ import annotations
@@ -21,30 +24,34 @@ import mlflow
 import mlflow.sklearn
 import numpy as np
 import polars as pl
+from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.isotonic import IsotonicRegression
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import roc_auc_score
+from sklearn.metrics import average_precision_score, roc_auc_score
 from sklearn.model_selection import train_test_split
 from xgboost import XGBClassifier
 
 from src.features.engineer import add_features, build_preprocessor, get_X_y
 
 
-class _IsotonicCalibrated:
+class _IsotonicCalibrated(BaseEstimator, ClassifierMixin):
     """Wraps a pre-fitted classifier with an isotonic probability calibration layer.
 
     Drop-in replacement for CalibratedClassifierCV(cv='prefit') which was removed
     in scikit-learn 1.4. Fit this on a held-out calibration set AFTER the base
     estimator has been trained, so no training data leaks into the calibrator.
+
+    Inherits BaseEstimator (get_params/set_params) and ClassifierMixin (score)
+    so it works inside sklearn Pipelines and passes check_is_fitted().
     """
 
     def __init__(self, base_estimator) -> None:
         self.base_estimator = base_estimator
-        self._iso = IsotonicRegression(out_of_bounds="clip")
-        self.classes_ = np.array([0, 1])
 
     def fit(self, X_cal: np.ndarray, y_cal: np.ndarray) -> "_IsotonicCalibrated":
+        self._iso = IsotonicRegression(out_of_bounds="clip")
+        self.classes_ = np.array([0, 1])
         raw = self.base_estimator.predict_proba(X_cal)[:, 1]
         self._iso.fit(raw, y_cal)
         return self
@@ -113,10 +120,12 @@ def run_training(config: dict[str, Any]) -> dict[str, Any]:
         cal_lr.fit(X_train_t, y_train)
 
         lr_probs = cal_lr.predict_proba(X_test_t)[:, 1]
-        lr_auc = float(roc_auc_score(y_test, lr_probs))
+        lr_roc_auc = float(roc_auc_score(y_test, lr_probs))
+        lr_pr_auc = float(average_precision_score(y_test, lr_probs))
 
         mlflow.log_params({"C": lr_cfg["C"], "max_iter": lr_cfg["max_iter"]})
-        mlflow.log_metric("test_roc_auc", lr_auc)
+        mlflow.log_metric("test_roc_auc", lr_roc_auc)
+        mlflow.log_metric("test_pr_auc", lr_pr_auc)
         lr_run_id = mlflow.active_run().info.run_id  # type: ignore[union-attr]
 
     # ================================================================
@@ -141,6 +150,7 @@ def run_training(config: dict[str, Any]) -> dict[str, Any]:
             X_train_t,
             y_train,
             eval_set=[(X_cal_t, y_cal)],
+            early_stopping_rounds=30,
             verbose=False,
         )
 
@@ -149,7 +159,8 @@ def run_training(config: dict[str, Any]) -> dict[str, Any]:
         cal_xgb.fit(X_cal_t, y_cal)
 
         xgb_probs = cal_xgb.predict_proba(X_test_t)[:, 1]
-        xgb_auc = float(roc_auc_score(y_test, xgb_probs))
+        xgb_roc_auc = float(roc_auc_score(y_test, xgb_probs))
+        xgb_pr_auc = float(average_precision_score(y_test, xgb_probs))
 
         mlflow.log_params(
             {
@@ -159,7 +170,8 @@ def run_training(config: dict[str, Any]) -> dict[str, Any]:
                 "scale_pos_weight": round(scale_pos_weight, 3),
             }
         )
-        mlflow.log_metric("test_roc_auc", xgb_auc)
+        mlflow.log_metric("test_roc_auc", xgb_roc_auc)
+        mlflow.log_metric("test_pr_auc", xgb_pr_auc)
         xgb_run_id = mlflow.active_run().info.run_id  # type: ignore[union-attr]
 
     # --- Persist artifacts ---
@@ -167,8 +179,9 @@ def run_training(config: dict[str, Any]) -> dict[str, Any]:
     joblib.dump(preprocessor, paths["preprocessor"])
     joblib.dump(feature_names, paths["feature_names"])
 
-    best_model = cal_xgb if xgb_auc >= lr_auc else cal_lr
-    best_name = "xgboost" if xgb_auc >= lr_auc else "logistic_regression"
+    # Select by PR-AUC — more informative than ROC-AUC at 12% positive rate
+    best_model = cal_xgb if xgb_pr_auc >= lr_pr_auc else cal_lr
+    best_name = "xgboost" if xgb_pr_auc >= lr_pr_auc else "logistic_regression"
     joblib.dump(best_model, paths["best_model"])
 
     # Persist raw (uncalibrated) XGBoost for SHAP TreeExplainer
@@ -182,10 +195,13 @@ def run_training(config: dict[str, Any]) -> dict[str, Any]:
     # Model metadata (version, training stats)
     metadata = {
         "best_model": best_name,
+        "selection_criterion": "pr_auc",
         "xgb_run_id": xgb_run_id,
         "lr_run_id": lr_run_id,
-        "xgb_auc": round(xgb_auc, 6),
-        "lr_auc": round(lr_auc, 6),
+        "xgb_roc_auc": round(xgb_roc_auc, 6),
+        "xgb_pr_auc": round(xgb_pr_auc, 6),
+        "lr_roc_auc": round(lr_roc_auc, 6),
+        "lr_pr_auc": round(lr_pr_auc, 6),
         "n_features": len(feature_names),
         "train_size": int(len(y_train)),
         "cal_size": int(len(y_cal)),
@@ -198,7 +214,9 @@ def run_training(config: dict[str, Any]) -> dict[str, Any]:
         json.dump(metadata, f, indent=2)
 
     return {
-        "xgb_auc": xgb_auc,
-        "lr_auc": lr_auc,
+        "xgb_roc_auc": xgb_roc_auc,
+        "xgb_pr_auc": xgb_pr_auc,
+        "lr_roc_auc": lr_roc_auc,
+        "lr_pr_auc": lr_pr_auc,
         "best_model": best_name,
     }

@@ -70,9 +70,9 @@ def train() -> None:
     from src import config as cfg
 
     results = run_training(cfg.load_config())
-    typer.echo(f"  LR  ROC-AUC: {results['lr_auc']:.4f}")
-    typer.echo(f"  XGB ROC-AUC: {results['xgb_auc']:.4f}")
-    typer.echo(f"  Best model : {results['best_model']}")
+    typer.echo(f"  LR  ROC-AUC: {results['lr_roc_auc']:.4f}  PR-AUC: {results['lr_pr_auc']:.4f}")
+    typer.echo(f"  XGB ROC-AUC: {results['xgb_roc_auc']:.4f}  PR-AUC: {results['xgb_pr_auc']:.4f}")
+    typer.echo(f"  Best model (by PR-AUC): {results['best_model']}")
 
 
 @app.command()
